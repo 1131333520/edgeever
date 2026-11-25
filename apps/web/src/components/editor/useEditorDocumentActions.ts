@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Editor } from "@tiptap/react";
-import { docToMarkdown, markdownToDoc, type MemoDetail, type TiptapDoc } from "@edgeever/shared";
+import { docToMarkdown, markdownToDoc, type MemoDetail, type ResolvedNoteProse, type TiptapDoc } from "@edgeever/shared";
+import { useMermaidTheme } from "@/components/ThemeProvider";
 import type { MemoDocumentActionRequest } from "@/lib/app-helpers";
-import { downloadMarkdownFile } from "@/lib/note-markdown-export";
+import { notePrintAppearanceFromProse } from "@/lib/note-print-appearance";
+import { buildSingleNoteMarkdown, downloadMarkdownFile } from "@/lib/note-markdown-export";
 import { downloadNoteHtmlFile, getHtmlImageEmbedNoticeKind } from "@/lib/note-html-export";
 import { NOTE_HTML_FULL_STYLES } from "@/lib/note-html-export-assets";
 import { openNotePrintPreview, serializeNoteDocumentForPrint } from "@/lib/note-print";
 import type { NoteImageFormat } from "@/lib/note-image-export";
-import { copyEditorToWeChat, copyMarkdownToWeChat } from "@/lib/wechat-copy";
+import { publishImageErrorMessage } from "@/lib/publish-image-host";
 import { formatDateTime, parseTagsText } from "@/lib/utils";
 import type { ShareNoteImageSource } from "@/components/dialogs/ShareNoteImageDialog";
 import { dispatchMemoDocumentAction, resolveEditorExportContent } from "./editor-document-actions";
@@ -25,6 +27,7 @@ export const useEditorDocumentActions = ({
   hydratedEditorMemoId,
   markdownSource,
   memo,
+  noteProse,
   notebookName,
   onDocumentActionConsumed,
   onSaveAsTemplate,
@@ -41,6 +44,7 @@ export const useEditorDocumentActions = ({
   hydratedEditorMemoId: string | null;
   markdownSource: string;
   memo: MemoDetail | null;
+  noteProse: ResolvedNoteProse;
   notebookName: string;
   onDocumentActionConsumed?: (requestId: number) => void;
   onSaveAsTemplate: (memo: MemoDetail, name: string) => Promise<void>;
@@ -50,10 +54,20 @@ export const useEditorDocumentActions = ({
   useMobilePlainTextEditor: boolean;
 }) => {
   const { t, i18n } = useTranslation();
+  const { mermaidTheme } = useMermaidTheme();
   const [shareOpen, setShareOpen] = useState(false);
   const [imageShareOpen, setImageShareOpen] = useState(false);
   const [imageShareSource, setImageShareSource] = useState<ShareNoteImageSource | null>(null);
   const [wechatCopyState, setWechatCopyState] = useState<WechatCopyState>("idle");
+  const [wechatCopyError, setWechatCopyError] = useState<string | null>(null);
+  const wechatCopyPendingRef = useRef(false);
+  const wechatCopyResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (wechatCopyResetTimerRef.current !== null) {
+      window.clearTimeout(wechatCopyResetTimerRef.current);
+    }
+  }, []);
 
   const resolveExportContent = useCallback(
     () => resolveEditorExportContent({
@@ -67,22 +81,31 @@ export const useEditorDocumentActions = ({
   );
 
   const handleCopyToWeChat = useCallback(async () => {
-    if (!isEditorReady(editor)) {
+    if (!isEditorReady(editor) || wechatCopyPendingRef.current) {
       return;
     }
 
+    wechatCopyPendingRef.current = true;
+    if (wechatCopyResetTimerRef.current !== null) {
+      window.clearTimeout(wechatCopyResetTimerRef.current);
+    }
     setWechatCopyState("copying");
+    setWechatCopyError(null);
     try {
+      const { copyEditorToWeChat, copyMarkdownToWeChat } = await import("@/lib/wechat-copy");
       if (useMarkdownSourceEditor) {
         await copyMarkdownToWeChat(markdownSource);
       } else {
         await copyEditorToWeChat(editor);
       }
       setWechatCopyState("copied");
-      window.setTimeout(() => setWechatCopyState("idle"), 2200);
-    } catch {
+      wechatCopyResetTimerRef.current = window.setTimeout(() => setWechatCopyState("idle"), 2200);
+    } catch (error) {
+      setWechatCopyError(publishImageErrorMessage(error));
       setWechatCopyState("error");
-      window.setTimeout(() => setWechatCopyState("idle"), 2600);
+      wechatCopyResetTimerRef.current = window.setTimeout(() => setWechatCopyState("idle"), 8000);
+    } finally {
+      wechatCopyPendingRef.current = false;
     }
   }, [editor, markdownSource, useMarkdownSourceEditor]);
 
@@ -105,6 +128,7 @@ export const useEditorDocumentActions = ({
         updatedAt: formatDateTime(memo.updatedAt),
         html: serializeNoteDocumentForPrint(editor, content.document),
         language: i18n.resolvedLanguage ?? i18n.language,
+        appearance: notePrintAppearanceFromProse(noteProse, mermaidTheme),
         labels: {
           close: t("editor.pdfExport.close"),
           error: t("editor.pdfExport.error"),
@@ -120,7 +144,7 @@ export const useEditorDocumentActions = ({
     if (!opened) {
       window.alert(t("editor.pdfExport.popupBlocked"));
     }
-  }, [editor, i18n.language, i18n.resolvedLanguage, memo, notebookName, resolveExportContent, t, tagsText, title]);
+  }, [editor, i18n.language, i18n.resolvedLanguage, memo, mermaidTheme, noteProse, notebookName, resolveExportContent, t, tagsText, title]);
 
   const handleExportMarkdown = useCallback(() => {
     const content = resolveExportContent();
@@ -128,8 +152,8 @@ export const useEditorDocumentActions = ({
       return;
     }
 
-    downloadMarkdownFile(content.markdown, title, t("common.untitledMemo"));
-  }, [memo, resolveExportContent, t, title]);
+    downloadMarkdownFile(buildSingleNoteMarkdown(content.markdown, title, parseTagsText(tagsText)), title, t("common.untitledMemo"));
+  }, [memo, notebookName, resolveExportContent, t, tagsText, title]);
 
   const handleExportHtml = useCallback(async () => {
     const content = resolveExportContent();
@@ -237,6 +261,7 @@ export const useEditorDocumentActions = ({
           if (canShareMemo) setShareOpen(true);
         },
         shareImage: handleOpenImageShare,
+        copyWeChat: () => void handleCopyToWeChat(),
       },
       documentActionRequest.printWindow,
     );
@@ -244,6 +269,7 @@ export const useEditorDocumentActions = ({
     canShareMemo,
     documentActionRequest,
     editor,
+    handleCopyToWeChat,
     handleExportHtml,
     handleExportMarkdown,
     handleExportPdf,
@@ -267,5 +293,6 @@ export const useEditorDocumentActions = ({
     setShareOpen,
     shareOpen,
     wechatCopyState,
+    wechatCopyError,
   };
 };

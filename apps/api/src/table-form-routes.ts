@@ -1,11 +1,14 @@
 import {
-  parseTableDocument,
+  resolveResourceUploadMimeType,
+  parseTableDocumentMetadata,
+  TABLE_RECORD_LIMIT,
   PublicShareUnlockSchema,
   PublicTableFormSubmissionSchema,
   TableFormUpdateSchema,
   type PublicTableForm,
   type PublicTableFormField,
   type TableAttachment,
+  type TableDocument,
   type TableFormFieldSetting,
   type TableFormSettings,
 } from "@edgeever/shared";
@@ -19,7 +22,7 @@ import { authenticateRequest } from "./auth-service";
 import { hashPassword, randomToken, verifyPassword } from "./auth-crypto";
 import { createId, isoNow } from "./entity-utils";
 import { apiError, notFound } from "./http-errors";
-import { getMemoDetail } from "./memo-service";
+import { getTableMemoSource } from "./memo-service";
 import { getAuditActor, getWorkspaceId, requireUser } from "./request-auth";
 import {
   createAttachmentResource,
@@ -48,6 +51,8 @@ const FORM_COOKIE = "ee_form";
 const FORM_SUBMIT_LIMIT = 30;
 const FORM_SUBMIT_WINDOW_MS = 10 * 60 * 1000;
 const PENDING_ATTACHMENT_MS = 60 * 60 * 1000;
+// Uploads that were not submitted yet; stale ones are retired after an hour.
+const PENDING_ATTACHMENT_LIMIT = 50;
 
 const selectFormSql = `SELECT id, memo_id, workspace_id, token, enabled, password_hash, title, description,
   submit_label, fields_json, created_by, submit_count, submit_window_started_at
@@ -76,8 +81,7 @@ const allowForm = async (c: AppContext, form: TableFormRow) => {
   return auth?.workspaceId === form.workspace_id;
 };
 
-const publicFields = (form: TableFormRow, markdown: string): PublicTableFormField[] => {
-  const document = parseTableDocument(markdown);
+const publicFields = (form: TableFormRow, document: Pick<TableDocument, "fields"> | null): PublicTableFormField[] => {
   if (!document) return [];
   const fields = new Map(document.fields.map((field) => [field.id, field]));
   return parseTableFormFields(form.fields_json).flatMap((setting) => {
@@ -105,9 +109,8 @@ const mapOwnerForm = (row: TableFormRow, password?: string): TableFormSettings =
   fields: parseTableFormFields(row.fields_json),
 });
 
-const activeFieldSettings = (markdown: string, fields: TableFormFieldSetting[]) => {
-  const document = parseTableDocument(markdown);
-  const ids = new Set(document?.fields.map((field) => field.id) ?? []);
+const activeFieldSettings = (document: Pick<TableDocument, "fields">, fields: TableFormFieldSetting[]) => {
+  const ids = new Set(document.fields.map((field) => field.id));
   const seen = new Set<string>();
   return fields.filter((field) => {
     if (!ids.has(field.fieldId) || seen.has(field.fieldId)) return false;
@@ -149,6 +152,14 @@ const pendingAttachments = async (c: AppContext, form: TableFormRow, resourceIds
   }
   return attachments;
 };
+
+const countPendingAttachments = async (c: AppContext, form: TableFormRow) => (await c.env.storage.db.prepare(
+  `SELECT COUNT(*) AS count
+   FROM resources
+   WHERE memo_id = ? AND is_deleted = 0
+     AND json_extract(metadata_json, '$.tableFormId') = ?
+     AND json_extract(metadata_json, '$.pending') = 1`,
+).bind(form.memo_id, form.id).first<{ count: number }>())?.count ?? 0;
 
 const collectResourceIds = (cells: Record<string, unknown>) => {
   const ids: string[] = [];
@@ -216,15 +227,15 @@ export const registerPublicTableFormRoutes = (app: Hono<AppEnv>) => {
       };
       return c.json({ form: locked });
     }
-    const memo = await getMemoDetail(c.env.storage.db, form.workspace_id, form.memo_id);
-    const document = parseTableDocument(memo?.contentMarkdown);
+    const memo = await getTableMemoSource(c.env.storage.db, form.workspace_id, form.memo_id);
+    const document = parseTableDocumentMetadata(memo?.contentMarkdown);
     const view: PublicTableForm = {
       passwordRequired: false,
       title: form.title || memo?.title || "",
       description: form.description,
       submitLabel: form.submit_label,
-      full: (document?.records.length ?? 0) >= 2000,
-      fields: memo ? publicFields(form, memo.contentMarkdown) : [],
+      full: (document?.recordCount ?? 0) >= TABLE_RECORD_LIMIT,
+      fields: publicFields(form, document),
     };
     return c.json({ form: view });
   });
@@ -277,11 +288,21 @@ export const registerPublicTableFormRoutes = (app: Hono<AppEnv>) => {
     if (file.size <= 0 || file.size > TABLE_FORM_ATTACHMENT_BYTES) {
       return apiError(c, "upload_too_large", "Each form attachment must be between 1 byte and 20 MiB.", 413);
     }
+    const memo = await getTableMemoSource(c.env.storage.db, form.workspace_id, form.memo_id);
+    if (!memo || !publicFields(form, parseTableDocumentMetadata(memo.contentMarkdown)).some((field) => field.type === "attachment")) {
+      return apiError(c, "table_form_invalid", "This form does not accept files.", 400);
+    }
+    if (await countPendingAttachments(c, form) >= PENDING_ATTACHMENT_LIMIT) {
+      return apiError(c, "table_form_rate_limited", "Too many uploads. Try again later.", 429);
+    }
     const actor = { actorType: "user" as const, actorId: form.created_by };
     const input = {
+      // Public form visitors are not signed in, so the note's workspace
+      // comes from the form.
+      workspaceId: form.workspace_id,
       memoId: form.memo_id,
       filename: file.name,
-      mimeType: file.type || "application/octet-stream",
+      mimeType: resolveResourceUploadMimeType(file.name, file.type),
       bytes: new Uint8Array(await file.arrayBuffer()),
       actor,
       metadata: { tableFormId: form.id, pending: 1 },
@@ -293,6 +314,22 @@ export const registerPublicTableFormRoutes = (app: Hono<AppEnv>) => {
       await c.env.storage.db.prepare(
         `UPDATE resources SET metadata_json = ? WHERE id = ?`,
       ).bind(JSON.stringify({ tableFormId: form.id, pending: 1 }), resource.id).run();
+    }
+    // The check above runs before the file is stored, so concurrent uploads
+    // can pass it together. Count again now that this upload is stored and
+    // withdraw it if the form went over the limit.
+    if (await countPendingAttachments(c, form) > PENDING_ATTACHMENT_LIMIT) {
+      const stored = await c.env.storage.db.prepare(
+        `SELECT object_key, storage_config_id FROM resources WHERE id = ?`,
+      ).bind(resource.id).first<{ object_key: string; storage_config_id: string }>();
+      const now = isoNow();
+      await c.env.storage.db.prepare(
+        `UPDATE resources SET is_deleted = 1, deleted_at = ?, updated_at = ? WHERE id = ? AND is_deleted = 0`,
+      ).bind(now, now, resource.id).run();
+      if (stored) {
+        await deleteReleasedResourceObjects(c.env, [{ objectKey: stored.object_key, storageConfigId: stored.storage_config_id }]);
+      }
+      return apiError(c, "table_form_rate_limited", "Too many uploads. Try again later.", 429);
     }
     c.header("Cache-Control", "private, no-store");
     return c.json({
@@ -315,8 +352,10 @@ export const registerPublicTableFormRoutes = (app: Hono<AppEnv>) => {
       await retirePendingAttachments(c, form);
       const cells = c.req.valid("json").cells;
       const attachments = await pendingAttachments(c, form, collectResourceIds(cells));
-      await appendTableFormSubmission(c.env.storage.db, form, cells, attachments);
-      await markAttachmentsUsed(c, form, [...attachments.keys()].filter((id) => collectResourceIds(cells).includes(id)));
+      const { usedResourceIds } = await appendTableFormSubmission(c.env.storage.db, form, cells, attachments);
+      // Only files the new row references are kept; uploads sent in other
+      // cells stay pending and are retired with the other stale uploads.
+      await markAttachmentsUsed(c, form, usedResourceIds);
       c.header("Cache-Control", "private, no-store");
       return c.json({ ok: true }, 201);
     } catch (error) {
@@ -341,10 +380,11 @@ export const registerTableFormRoutes = (app: Hono<AppEnv>) => {
     if (denied) return denied;
     const memoId = c.req.param("id");
     const workspaceId = getWorkspaceId(c);
-    const memo = await getMemoDetail(c.env.storage.db, workspaceId, memoId);
-    if (!memo || !parseTableDocument(memo.contentMarkdown)) return notFound(c, "Table not found");
+    const memo = await getTableMemoSource(c.env.storage.db, workspaceId, memoId);
+    const document = parseTableDocumentMetadata(memo?.contentMarkdown);
+    if (!document) return notFound(c, "Table not found");
     const input = c.req.valid("json");
-    const fields = activeFieldSettings(memo.contentMarkdown, input.fields);
+    const fields = activeFieldSettings(document, input.fields);
     if (input.enabled && fields.length === 0) {
       return apiError(c, "table_form_invalid", "Choose at least one field for the form.", 400);
     }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { AlertTriangle, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -22,7 +22,6 @@ export const AppConfirmDialog = ({
   isWorking = false,
   title,
   tone = "danger",
-  closeOnBrowserBack,
   onCancel,
   onConfirm,
 }: {
@@ -43,7 +42,7 @@ export const AppConfirmDialog = ({
     tone === "danger"
       ? "bg-rose-50 text-rose-700"
       : tone === "primary"
-        ? "bg-emerald-50 text-emerald-700"
+        ? "bg-slate-100 text-slate-800"
         : "bg-slate-100 text-slate-600";
   const confirmVariant = tone === "danger" ? "danger" : "solid";
   const Icon = tone === "danger" ? AlertTriangle : ShieldCheck;
@@ -62,7 +61,7 @@ export const AppConfirmDialog = ({
             <DialogDescription className="mt-1 text-sm leading-5 text-slate-500">
               {description}
             </DialogDescription>
-            {error ? <p className="mt-2 text-sm text-rose-600" role="alert">{error}</p> : null}
+            {error ? <p className="mt-2 text-xs leading-5 text-rose-600" role="alert">{error}</p> : null}
           </div>
         </DialogHeader>
         <DialogFooter className="flex flex-col-reverse gap-2 px-5 py-4 sm:flex-row sm:justify-end border-t border-slate-50 bg-slate-50/50">
@@ -165,7 +164,7 @@ export const NotebookNameDialog = ({
               <DialogTitle className="font-semibold text-slate-950">
                 {title}
               </DialogTitle>
-              <DialogDescription className="mt-1 text-sm leading-5 text-slate-500">
+              <DialogDescription className="mt-1 text-xs leading-5 text-slate-500">
                 {dialog.mode === "create" ? t("dialogs.notebookName.createDescription") : t("dialogs.notebookName.renameDescription")}
               </DialogDescription>
             </div>
@@ -177,7 +176,7 @@ export const NotebookNameDialog = ({
             <Input
               id="notebook-name-input"
               ref={inputRef}
-              className="mt-2 h-11 text-base focus-visible:border-emerald-300 focus-visible:ring-emerald-500/20"
+              className="mt-2 h-11 text-base focus-visible:border-slate-400 focus-visible:ring-slate-900/10"
               value={name}
               disabled={isSaving}
               maxLength={80}

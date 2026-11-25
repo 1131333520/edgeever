@@ -36,6 +36,7 @@ export const DESKTOP_RPC_METHODS = [
   "template.update",
   "template.delete",
   "resource.list",
+  "resource.integrity",
   "resource.cache",
   "resource.delete",
   "tag.list",
@@ -50,6 +51,7 @@ export const DESKTOP_RPC_METHODS = [
   "memo.get",
   "memo.create",
   "memo.update",
+  "memo.updateGuarded",
   "memo.delete",
   "memo.restore",
   "memo.revisions",
@@ -65,7 +67,7 @@ export type DesktopMemoListParams = {
   q?: string;
   tag?: string;
   trash?: boolean;
-  sort?: "updated-desc" | "created-desc" | "title-asc";
+  sort?: "updated-desc" | "created-desc" | "title-asc" | "title-desc";
   filter?: "all" | "pinned" | "tagged" | "untagged";
   limit?: number;
   offset?: number;
@@ -102,6 +104,7 @@ export type DesktopRpcResponses = {
   "template.update": { template: MemoTemplate };
   "template.delete": { ok: true };
   "resource.list": { resources: ResourceListItem[]; summary: ResourceStorageSummary };
+  "resource.integrity": { byteSize: number; sha256: string | null } | null;
   "resource.cache": { ok: true };
   "resource.delete": { ok: true };
   "tag.list": { tags: import("./types").TagSummary[] };
@@ -116,6 +119,7 @@ export type DesktopRpcResponses = {
   "memo.get": { memo: MemoDetail };
   "memo.create": { memo: MemoDetail };
   "memo.update": { memo: MemoDetail };
+  "memo.updateGuarded": { memo: MemoDetail };
   "memo.delete": { ok: true };
   "memo.restore": { memo: MemoDetail };
   "memo.revisions": { revisions: import("./types").MemoRevision[] };
@@ -150,6 +154,7 @@ export type DesktopRpcParams = {
   "template.update": { templateId: string; name?: string; description?: string | null; title?: string | null; contentMarkdown?: string; tags?: string[] };
   "template.delete": { templateId: string };
   "resource.list": { limit?: number };
+  "resource.integrity": { resourceId: string };
   "resource.cache": { resource: import("./types").Resource };
   "resource.delete": { resourceId: string };
   "tag.list": Record<string, never>;
@@ -164,6 +169,7 @@ export type DesktopRpcParams = {
   "memo.get": { memoId: string; includeDeleted?: boolean };
   "memo.create": DesktopMemoCreateParams;
   "memo.update": DesktopMemoUpdateParams;
+  "memo.updateGuarded": DesktopMemoUpdateParams & { expectedLocalSnapshot: Pick<MemoDetail, "revision" | "contentHash" | "title" | "tags" | "contentMarkdown" | "contentJson"> };
   "memo.delete": { memoId: string; permanent?: boolean; cancelPendingCreate?: boolean };
   "memo.restore": { memoId: string };
   "memo.revisions": { memoId: string; limit?: number };

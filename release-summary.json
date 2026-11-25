@@ -1,26 +1,29 @@
 {
-  "version": "1.87.0",
+  "version": "2.32.0",
   "changes": {
     "en-US": [
-      "Add beta infographic notes, created and edited on Web and desktop. Describe the content for AI to generate one, or start from a template, then keep revising it in the same conversation. Content edits keep the existing layout, and the editor follows dark mode. On mobile, edit them on Web or desktop.",
-      "Plugin AI calls no longer have an EdgeEver output-token ceiling. When a limit is omitted, the request still defaults to 3000 tokens. The model or provider may apply its own limit.",
-      "The workspace uses a cooler gray palette. Note titles line up with the toolbar and use the width beside the status controls. Menus, settings, and secondary pages use 14px and 12px type. Dividers and completed tasks use ink, tooltips use a light card, and the duplicate reading-mode icon is removed.",
-      "Desktop WeChat chat import no longer adds an extra summary card. Sandboxed share paths resolve correctly, and a link the system rejects is no longer reported as a failed import.",
-      "Notebooks that were missing an internal identifier can now be deleted. The inbox still cannot be deleted."
+      "Desktop users can choose Antigravity Standalone or the agy CLI and clear a custom executable path. Thanks @yulei666 (#878).",
+      "Android loads smaller previews for images in notes. Full-screen viewing and downloads still use the original image. Thanks @flipcyde101 (#875, related to #869).",
+      "Poster rendering now uses server notifications, reducing requests from idle clients. For self-hosted instances, upgrade the server and clients together to use notifications.",
+      "Public share outlines show long headings in full and jump to sections in one click. Shared notebooks can sort titles in either direction, with numbers in natural order.",
+      "Web and desktop tables size columns to their content and show clearer alternating row shading. Thanks @geekqq (#884).",
+      "On Windows, headings that mix Japanese and Latin text use more consistent font weights. Thanks @Golden007-prog (#890)."
     ],
     "zh-CN": [
-      "新增 Beta 信息图笔记，可在 Web 和桌面端创建与编辑。用一句话描述即可让 AI 生成，也可以从模板开始，然后在同一段对话里继续修改。改内容时会尽量保持原来的版式，编辑区跟随深色模式。手机端请在 Web 或桌面端修改。",
-      "插件调用 AI 时，EdgeEver 不再设置输出长度上限。未指定时仍默认 3000 token。模型或服务商可以有自己的上限。",
-      "工作区改为更冷静的灰白界面。笔记标题与工具栏左对齐，并占用状态控件左侧的宽度。菜单、设置和次级页面统一为 14px 与 12px。分割线和已完成任务改为墨色，提示改为浅色卡片，并去掉重复的阅读模式图标。",
-      "桌面端导入微信聊天记录时不再多出一张摘要卡。沙盒中的分享路径可以正确解析，被系统拒绝的链接也不会再被当成导入失败。",
-      "缺少内部标识的笔记本现在可以删除。收件箱仍然不能删除。"
+      "桌面端可以在 Antigravity 独立版与 agy CLI 之间切换，也可以清除自定义可执行文件路径。感谢 @yulei666（#878）。",
+      "Android 笔记内的图片使用缩略图，全屏查看和下载仍使用原图。感谢 @flipcyde101（#875，关联 #869）。",
+      "海报渲染改由服务端通知，减少客户端空闲时的请求。自托管用户需同时更新服务端和客户端以使用通知。",
+      "公开分享页的大纲会完整显示长标题，点击一次即可跳转。分享笔记本支持按标题升序或降序排列，标题中的数字按自然顺序排序。",
+      "Web 和桌面端表格按内容调整列宽，交替行底色更清晰。感谢 @geekqq（#884）。",
+      "Windows 上混排日文和拉丁字母的标题字重更一致。感谢 @Golden007-prog（#890）。"
     ],
     "ja": [
-      "Web とデスクトップで作成・編集できるベータ版のインフォグラフィックノートを追加しました。内容を説明して AI に生成させるか、テンプレートから始め、同じ会話で修正を続けられます。内容の修正では既存のレイアウトを保ち、編集画面はダークモードに従います。モバイルでは Web またはデスクトップで編集してください。",
-      "プラグインの AI 呼び出しに、EdgeEver 独自の出力トークン上限はなくなりました。指定しない場合は従来どおり 3000 トークンが既定です。モデルやプロバイダが独自の上限を設けることがあります。",
-      "ワークスペースを落ち着いたグレーにしました。ノートのタイトルはツールバーと左端を揃え、状態表示の左側まで幅を使います。メニュー、設定、二次ページは 14px と 12px に統一します。区切り線と完了したタスクは墨色、ツールチップは明るいカードになり、重複していた閲覧モードのアイコンはなくなります。",
-      "デスクトップの WeChat チャット取り込みは、余分な要約カードを出さなくなりました。サンドボックス内の共有パスを正しく解決し、システムに拒否されたリンクを取り込み失敗として表示しません。",
-      "内部識別子のないノートブックも削除できるようになりました。受信箱は引き続き削除できません。"
+      "デスクトップ版で Antigravity 単体版と agy CLI を切り替え、カスタム実行ファイルのパスを解除できます。",
+      "Android のノート内画像は縮小プレビューを読み込み、全画面表示とダウンロードでは元の画像を使用します。",
+      "ポスター生成をサーバー通知に切り替え、待機中のリクエストを減らしました。セルフホスト環境ではサーバーとクライアントを更新してください。",
+      "公開ページの目次では長い見出しが全文表示され、ワンクリックで移動できます。共有ノートブックは数字を自然順で扱い、タイトルの昇順・降順で並べ替えられます。",
+      "Web 版とデスクトップ版の表は内容に合わせて列幅を調整し、行の交互色が見やすくなりました。",
+      "Windows で日本語とラテン文字が混在する見出しの太さを揃えました。"
     ]
   }
 }

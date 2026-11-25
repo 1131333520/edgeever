@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "./api-context";
+import { fetchCommunityRegistryRelease } from "./community-registry-proxy";
 import { apiError, badRequest, notFound } from "./http-errors";
 
 const GITHUB_API_VERSION = "2022-11-28";
@@ -330,6 +331,7 @@ export const downloadGithubReleaseAssetByTag = async ({
 const PLUGIN_MANIFEST_CACHE_TTL_MS = 300_000;
 const PLUGIN_MANIFEST_CACHE_LIMIT = 64;
 const pluginManifestMemoryCache = new Map<string, { text: string; expiresAt: number }>();
+const pluginManifestRequests = new Map<string, Promise<string>>();
 
 const readCachedPluginManifest = (key: string) => {
   const entry = pluginManifestMemoryCache.get(key);
@@ -349,6 +351,19 @@ const writeCachedPluginManifest = (key: string, text: string) => {
   pluginManifestMemoryCache.set(key, { text, expiresAt: Date.now() + PLUGIN_MANIFEST_CACHE_TTL_MS });
 };
 
+const loadCachedPluginManifest = (key: string, load: () => Promise<string>) => {
+  const cached = readCachedPluginManifest(key);
+  if (cached !== null) return Promise.resolve(cached);
+  const pending = pluginManifestRequests.get(key);
+  if (pending) return pending;
+  const request = Promise.resolve().then(load).then(text => {
+    writeCachedPluginManifest(key, text);
+    return text;
+  }).finally(() => { pluginManifestRequests.delete(key); });
+  pluginManifestRequests.set(key, request);
+  return request;
+};
+
 const respondWithGithubManifestText = (
   context: { text: (body: string, status: number, headers: Record<string, string>) => Response },
   text: string,
@@ -358,6 +373,34 @@ const respondWithGithubManifestText = (
 });
 
 export const registerPluginDistributionRoutes = (app: Hono<AppEnv>) => {
+  app.get("/api/v1/plugins/community-registry", async (context) => {
+    const configured = context.env.EDGE_EVER_COMMUNITY_REGISTRY_URL;
+    if (!configured?.trim()) return notFound(context, "Community registry is not configured.");
+    try {
+      const transport = context.env.publicNetworkFetch;
+      const release = await fetchCommunityRegistryRelease({
+        registryUrl: configured,
+        request: (input, init) => {
+          if (!transport) return fetch(input, init);
+          const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          return transport(target, init ?? {});
+        },
+      });
+      return context.body(release.registryBytes, 200, {
+        "Cache-Control": "private, max-age=60",
+        "Content-Type": "application/json; charset=utf-8",
+        "X-EdgeEver-Community-Registry-Signature": release.signatureBase64,
+      });
+    } catch (error) {
+      return apiError(
+        context,
+        "community_registry_unavailable",
+        error instanceof Error ? error.message : "Community registry is unavailable.",
+        502,
+      );
+    }
+  });
+
   app.get("/api/v1/plugins/github/:owner/:repository/latest-manifest", async (context) => {
     const owner = context.req.param("owner");
     const repository = context.req.param("repository");
@@ -365,11 +408,8 @@ export const registerPluginDistributionRoutes = (app: Hono<AppEnv>) => {
       return badRequest(context, "Invalid GitHub repository coordinates.");
     }
     const cacheKey = `latest:${owner}/${repository}`;
-    const cached = readCachedPluginManifest(cacheKey);
-    if (cached) return respondWithGithubManifestText(context, cached);
     try {
-      const text = await readGithubLatestReleaseManifestText({ owner, repository });
-      writeCachedPluginManifest(cacheKey, text);
+      const text = await loadCachedPluginManifest(cacheKey, () => readGithubLatestReleaseManifestText({ owner, repository }));
       return respondWithGithubManifestText(context, text);
     } catch (error) {
       return githubUpstreamError(context, error);
@@ -383,11 +423,8 @@ export const registerPluginDistributionRoutes = (app: Hono<AppEnv>) => {
       return badRequest(context, "Invalid GitHub repository coordinates.");
     }
     const cacheKey = `branch:${owner}/${repository}`;
-    const cached = readCachedPluginManifest(cacheKey);
-    if (cached) return respondWithGithubManifestText(context, cached);
     try {
-      const text = await readGithubRepositoryManifestText({ owner, repository });
-      writeCachedPluginManifest(cacheKey, text);
+      const text = await loadCachedPluginManifest(cacheKey, () => readGithubRepositoryManifestText({ owner, repository }));
       return respondWithGithubManifestText(context, text);
     } catch (error) {
       return githubUpstreamError(context, error);
@@ -462,7 +499,7 @@ export const registerPluginDistributionRoutes = (app: Hono<AppEnv>) => {
         assetName: assetName as SupportedPluginAssetName,
       });
       return context.body(buffer, 200, {
-        "Cache-Control": "private, max-age=300",
+        "Cache-Control": "private, max-age=86400, immutable",
         "Content-Type": "application/octet-stream",
       });
     } catch (error) {

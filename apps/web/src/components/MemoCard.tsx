@@ -1,11 +1,11 @@
 import { useRef, useState, useEffect, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { GitBranch, Network, Presentation, TableProperties, Workflow, Star, Check, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
-import { getMemoListTimestamp, type MemoSummary } from "@edgeever/shared";
+import { FileText, Component, GitFork, PieChart, Table2, Workflow, Star, Check, MoreHorizontal, RotateCcw, Trash2 } from "lucide-react";
+import { getMemoDisplayTitleWithCreatedAt, getMemoListTimestamp, type MemoSummary } from "@edgeever/shared";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { MemoListDensity, MemoSortMode } from "@/lib/app-helpers";
-import { isDefaultMemoTitle, MEMO_DRAG_MIME, setMemoDragPreview } from "@/lib/app-helpers";
+import { MEMO_DRAG_MIME, setMemoDragPreview } from "@/lib/app-helpers";
 
 const MEMO_LONG_PRESS_DELAY_MS = 520;
 const MEMO_LONG_PRESS_MOVE_TOLERANCE_PX = 14;
@@ -84,13 +84,18 @@ export const MemoCard = ({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressPointRef = useRef<{ x: number; y: number } | null>(null);
   const [modifierHoverActive, setModifierHoverActive] = useState(false);
-  const memoTitle = memo.title?.trim() && !isDefaultMemoTitle(memo.title) ? memo.title.trim() : t("common.untitledMemo");
+  const memoTitle = getMemoDisplayTitleWithCreatedAt(
+    memo.title,
+    memo.createdAt,
+    t("common.untitledMemo"),
+    i18n.resolvedLanguage ?? i18n.language,
+  );
   const memoExcerpt = memo.excerpt.trim() || t("memoCard.emptyMemo");
   const diagramLabel = memo.diagramKind
     ? t(`diagram.${memo.diagramKind === "mind-map" ? "mindMap" : memo.diagramKind}`)
     : null;
   const tableLabel = !diagramLabel && memo.structuredTable ? t("structuredTable.name") : null;
-  const DiagramIcon = memo.diagramKind === "mind-map" ? GitBranch : memo.diagramKind === "architecture" ? Network : Workflow;
+  const DiagramIcon = memo.diagramKind === "mind-map" ? GitFork : memo.diagramKind === "architecture" ? Component : Workflow;
   const listTimestamp = getMemoListTimestamp(memo, sortMode);
   const listTimestampLabel = formatMemoPreviewDate(
     listTimestamp.value,
@@ -327,6 +332,60 @@ export const MemoCard = ({
     onOpenKeyboardContextMenu(event.currentTarget);
   };
 
+  const compact = listDensity === "compact";
+  const listTime = (
+    <time
+      className={cn("text-xs font-normal text-slate-500", compact && "shrink-0 tabular-nums")}
+      dateTime={listTimestamp.value}
+    >
+      {listTimestamp.field === "createdAt"
+        ? t("memoCard.createdAt", { time: listTimestampLabel })
+        : listTimestampLabel}
+    </time>
+  );
+  // Compact rows use two lines: title and date, then a one-line summary with tags.
+  const CompactTypeIcon = diagramLabel
+    ? DiagramIcon
+    : tableLabel
+      ? Table2
+      : memo.poster
+        ? FileText
+        : memo.infographic
+          ? PieChart
+          : null;
+  const compactSummary = diagramLabel
+    ? memo.diagramPreview
+      ? t("diagram.listCounts", { nodes: memo.diagramPreview.nodeCount, edges: memo.diagramPreview.edgeCount })
+      : diagramLabel
+    : tableLabel
+      ? memo.tablePreview
+        ? t("structuredTable.listCounts", { records: memo.tablePreview.recordCount, fields: memo.tablePreview.fieldCount })
+        : tableLabel
+      : memo.poster
+        ? t("poster.name")
+        : memo.infographic
+          ? t("infographic.name")
+          : memoExcerpt;
+  const compactBody = (
+    <>
+      <div className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold leading-5 tracking-[-0.012em] text-slate-950">
+        {memo.isPinned && <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />}
+        {CompactTypeIcon && <CompactTypeIcon className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />}
+        <span className="min-w-0 flex-1 truncate">{memoTitle}</span>
+        {listTime}
+      </div>
+      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-5 text-slate-500">
+        {/* The summary keeps at least half the line; long tags truncate instead. */}
+        <span className="min-w-[50%] flex-1 truncate">{compactSummary}</span>
+        {memo.tags.slice(0, 2).map((tag) => (
+          <span key={tag} className="min-w-0 max-w-[8rem] truncate tracking-tight text-slate-400">
+            #{tag}
+          </span>
+        ))}
+      </div>
+    </>
+  );
+
   return (
     <article
       data-memo-id={memo.id}
@@ -340,10 +399,10 @@ export const MemoCard = ({
           ? "edgeever-workspace-selection border-[var(--workspace-divider)] bg-workspace-selection lg:border-[var(--workspace-divider)] lg:bg-workspace-selection"
           : checked
             ? "bg-slate-50 ring-1 ring-slate-200 lg:border-[var(--workspace-divider)] lg:bg-[var(--workspace-selection)] lg:ring-0"
-            : "active:bg-slate-50 lg:hover:bg-white/70"
+            : "active:bg-slate-50 lg:hover:bg-workspace-hover"
       )}
     >
-      <div className={cn("flex min-h-[132px] items-center", listDensity === "compact" && "min-h-[84px] lg:min-h-[76px]")}>
+      <div className={cn("flex items-center", compact ? "min-h-[52px]" : "min-h-[132px]")} data-memo-density={listDensity}>
         {showSelectionControl && (
           <Tooltip><TooltipTrigger asChild><button
             className="ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70 focus-visible:ring-offset-2 lg:ml-3 lg:h-6 lg:w-6"
@@ -371,7 +430,7 @@ export const MemoCard = ({
         <button
           className={cn(
             "min-w-0 flex-1 px-4 py-3.5 text-left touch-pan-y focus-visible:bg-slate-50 focus-visible:shadow-[inset_3px_0_0_rgb(148,163,184)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-400/60 [-webkit-touch-callout:none] lg:py-3.5 transition-all duration-200",
-            listDensity === "compact" && "py-2.5",
+            compact && "py-2 lg:py-1.5",
             showSelectionControl && "pl-3 lg:pl-3",
             !isTrashView && !multiSelectKeyDown && "lg:cursor-grab lg:active:cursor-grabbing",
             multiSelectKeyDown && "cursor-copy"
@@ -389,52 +448,67 @@ export const MemoCard = ({
           onContextMenu={handleContextMenu}
           onKeyDown={handleKeyDown}
         >
-          <div className={cn("mb-1.5 flex min-w-0 items-center gap-1.5 text-[14px] font-semibold tracking-[-0.012em] leading-snug text-slate-950", listDensity === "compact" && "mb-0.5")}>
+          {compact ? compactBody : <>
+          <div className="mb-1.5 flex min-w-0 items-center gap-1.5 text-[14px] font-semibold tracking-[-0.012em] leading-snug text-slate-950">
             {memo.isPinned && <Star className="h-4 w-4 shrink-0 fill-amber-400 text-amber-500" />}
             <span className="min-w-0 truncate">{memoTitle}</span>
           </div>
           {diagramLabel ? (
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 ">
-                <span className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5">
-                  <DiagramIcon className="h-3 w-3" aria-hidden="true" />{diagramLabel}
-                </span>
-                {memo.diagramPreview ? <span>{t("diagram.listCounts", { nodes: memo.diagramPreview.nodeCount, edges: memo.diagramPreview.edgeCount })}</span> : null}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex shrink-0 items-center text-slate-500">
+                      <DiagramIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{diagramLabel}</TooltipContent>
+                </Tooltip>
+                {memo.diagramPreview ? (
+                  <span>{t("diagram.listCounts", { nodes: memo.diagramPreview.nodeCount, edges: memo.diagramPreview.edgeCount })}</span>
+                ) : (
+                  <span>{diagramLabel}</span>
+                )}
               </div>
-              {listDensity !== "compact" && memo.diagramPreview?.labels.length ? (
+              {memo.diagramPreview?.labels.length ? (
                 <div className="line-clamp-2 text-xs leading-relaxed text-slate-600">{memo.diagramPreview.labels.join(" · ")}</div>
               ) : null}
             </div>
+          ) : memo.poster ? (
+            <div className="flex items-center gap-1.5 text-xs text-slate-500"><FileText className="h-3.5 w-3.5" aria-hidden="true" /><span>{t("poster.name")}</span></div>
           ) : memo.infographic ? (
-            <div className="flex items-center gap-1 text-xs text-slate-500"><Presentation className="h-3 w-3" aria-hidden="true" />{t("infographic.name")}</div>
+            <div className="flex items-center text-xs text-slate-500">
+              <PieChart className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="sr-only">{t("infographic.name")}</span>
+            </div>
           ) : tableLabel ? (
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                <span className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5">
-                  <TableProperties className="h-3 w-3" aria-hidden="true" />{tableLabel}
-                </span>
-                {memo.tablePreview ? <span>{t("structuredTable.listCounts", { records: memo.tablePreview.recordCount, fields: memo.tablePreview.fieldCount })}</span> : null}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex shrink-0 items-center text-slate-500">
+                      <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{tableLabel}</TooltipContent>
+                </Tooltip>
+                {memo.tablePreview ? (
+                  <span>{t("structuredTable.listCounts", { records: memo.tablePreview.recordCount, fields: memo.tablePreview.fieldCount })}</span>
+                ) : (
+                  <span>{tableLabel}</span>
+                )}
               </div>
-              {listDensity !== "compact" && memo.tablePreview?.fieldNames.length ? (
+              {memo.tablePreview?.fieldNames.length ? (
                 <div className="line-clamp-2 text-xs leading-relaxed text-slate-600">{memo.tablePreview.fieldNames.join(" · ")}</div>
               ) : null}
             </div>
           ) : (
-            <div
-              className={cn(
-                "line-clamp-2 min-h-10 text-xs leading-relaxed text-slate-500",
-                listDensity === "compact" && "line-clamp-1 min-h-0"
-              )}
-            >
+            <div className="line-clamp-2 min-h-10 text-xs leading-relaxed text-slate-500">
               {memoExcerpt}
             </div>
           )}
-          <div className={cn("mt-3.5 flex flex-wrap items-center gap-2", listDensity === "compact" && "mt-1.5")}>
-            <time className="text-xs font-normal text-slate-500 " dateTime={listTimestamp.value}>
-              {listTimestamp.field === "createdAt"
-                ? t("memoCard.createdAt", { time: listTimestampLabel })
-                : listTimestampLabel}
-            </time>
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            {listTime}
             {memo.tags.slice(0, 3).map((tag) => (
               <span
                 key={tag}
@@ -444,16 +518,20 @@ export const MemoCard = ({
               </span>
             ))}
           </div>
+          </>}
         </button>
         {!selectionMode && (
           <div
             className={cn(
-              "mr-2 mt-3 hidden shrink-0 flex-col gap-1 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100 lg:flex",
-              listDensity === "compact" && "lg:mt-2"
+              "hidden shrink-0 gap-1 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100 lg:flex",
+              // Compact rows are too short for stacked buttons; float them over the date instead.
+              compact
+                ? "absolute right-1.5 top-1.5 flex-row rounded-md bg-card p-0.5 shadow-sm ring-1 ring-slate-200/70"
+                : "mr-2 mt-3 flex-col"
             )}
           >
             <Tooltip><TooltipTrigger asChild><button
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70 focus-visible:ring-offset-2"
+              className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70 focus-visible:ring-offset-2", compact && "h-7 w-7")}
               type="button"
               aria-label={t("memoCard.moreActions")}
               aria-haspopup="menu"
@@ -467,7 +545,7 @@ export const MemoCard = ({
             </button></TooltipTrigger><TooltipContent>{t("memoCard.moreActions")}</TooltipContent></Tooltip>
             {isTrashView && (
               <Tooltip><TooltipTrigger asChild><button
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70 focus-visible:ring-offset-2"
+                className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/70 focus-visible:ring-offset-2", compact && "h-7 w-7")}
                 type="button"
                 aria-label={t("memoCard.restoreMemo")}
                 onClick={(event) => {
@@ -479,7 +557,7 @@ export const MemoCard = ({
               </button></TooltipTrigger><TooltipContent>{t("memoCard.restoreMemo")}</TooltipContent></Tooltip>
             )}
             <Tooltip><TooltipTrigger asChild><button
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 focus-visible:ring-offset-2"
+              className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 focus-visible:ring-offset-2", compact && "h-7 w-7")}
               type="button"
               aria-label={isTrashView ? t("memoCard.permanentDelete") : t("memoCard.deleteMemo")}
               onClick={(event) => {

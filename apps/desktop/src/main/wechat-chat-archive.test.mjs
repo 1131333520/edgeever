@@ -39,12 +39,12 @@ const zipOf = (entries) => {
     const crc = crc32(data);
     const local = Buffer.concat([
       u32(0x04034b50), u16(20), u16(0x0800), u16(method), u16(0), u16(0),
-      u32(crc), u32(compressed.length), u32(data.length), u16(name.length), u16(0),
+      u32(crc), u32(compressed.length), u32(entry.declaredSize ?? data.length), u16(name.length), u16(0),
       name, compressed,
     ]);
     const central = Buffer.concat([
       u32(0x02014b50), u16(20), u16(20), u16(0x0800), u16(method), u16(0), u16(0),
-      u32(crc), u32(compressed.length), u32(data.length), u16(name.length), u16(0), u16(0),
+      u32(crc), u32(compressed.length), u32(entry.declaredSize ?? data.length), u16(name.length), u16(0), u16(0),
       u16(0), u16(0), u32(0), u32(offset), name,
     ]);
     locals.push(local);
@@ -176,9 +176,43 @@ describe("WeChat chat archive", () => {
     expect(note.markdown).toContain("收到");
   });
 
+  test("reports chats that contain only unsupported placeholders and no attachments", () => {
+    const archive = zipOf([{ name: "聊天记录.txt", data: [
+      "·张三",
+      "2026年11月22日 19:25",
+      "[不支持的消息]",
+      "",
+      "·李四",
+      "2026年11月22日 19:26",
+      "[不支持的消息]",
+    ].join("\r\n"), method: 8 }]);
+    expect(() => wechatChatNoteFromArchive(archive)).toThrow(expect.objectContaining({ code: "unsupported-messages" }));
+  });
+
+  test("keeps available text and attachments in chats with unsupported placeholders", () => {
+    const unsupported = "·张三\n2026年11月22日 19:25\n[不支持的消息]\n";
+    const mixed = wechatChatNoteFromArchive(zipOf([{ name: "聊天记录.txt", data: `${unsupported}\n·李四\n2026年11月22日 19:26\n你好` }]));
+    expect(mixed.markdown).toContain("你好");
+    expect(mixed.markdown).toContain("\\[不支持的消息\\]");
+
+    const withImage = wechatChatNoteFromArchive(zipOf([
+      { name: "聊天记录.txt", data: unsupported },
+      { name: "聊天记录内的图片、视频和文件/照片.jpg", data: "jpeg-bytes" },
+    ]));
+    expect(withImage.markdown).toContain("![照片.jpg](edgeever-wechat-media://m1)");
+    expect(withImage.media).toHaveLength(1);
+  });
+
   test("rejects archives that are not a WeChat transcript", () => {
     expect(() => wechatChatNoteFromArchive(zipOf([{ name: "readme.txt", data: "hello" }]))).toThrow(WeChatArchiveError);
     expect(() => wechatChatNoteFromArchive(Buffer.from("not a zip"))).toThrow(WeChatArchiveError);
     expect(() => wechatChatNoteFromArchive(zipOf([{ name: "../聊天记录.txt", data: transcript }]))).toThrow(WeChatArchiveError);
   });
+});
+
+ test("bounds actual deflate output even when the declared size is forged", () => {
+  const archive = zipOf([{ name: "聊天记录.txt", data: Buffer.alloc(8 * 1024 * 1024, 65), method: 8, declaredSize: 1 }]);
+  expect(() => wechatChatNoteFromArchive(archive)).toThrow(WeChatArchiveError);
+  const valid = zipOf([{ name: "聊天记录.txt", data: transcript, method: 8 }]);
+  expect(wechatChatNoteFromArchive(valid).markdown).toContain("鱼");
 });
